@@ -1,0 +1,40 @@
+name: tts
+on:
+  push:
+    paths: ["scripts/**"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    services:
+      voicevox:
+        image: voicevox/voicevox_engine:cpu-latest
+        ports: ["50021:50021"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: synth
+        run: |
+          for i in $(seq 1 60); do curl -sf localhost:50021/version && break; sleep 3; done
+          python3 - <<'EOF'
+          import pathlib, urllib.parse, urllib.request
+          B = "http://localhost:50021"
+          def post(path, data=None):
+              req = urllib.request.Request(B + path, data=data, method="POST", headers={"Content-Type": "application/json"})
+              return urllib.request.urlopen(req, timeout=300).read()
+          for f in sorted(pathlib.Path("scripts").glob("*.txt")):
+              out = pathlib.Path("out") / f.stem
+              if out.exists(): continue
+              out.mkdir(parents=True)
+              lines = [l.strip() for l in f.read_text(encoding="utf-8").splitlines() if l.strip()]
+              for n, text in enumerate(lines, 1):
+                  q = post("/audio_query?speaker=13&text=" + urllib.parse.quote(text))
+                  (out / f"{n:02d}.wav").write_bytes(post("/synthesis?speaker=13", q))
+          EOF
+      - name: commit
+        run: |
+          git config user.name "tts-bot"
+          git config user.email "tts-bot@users.noreply.github.com"
+          git add out
+          git diff --cached --quiet || (git commit -m "tts" && git push)
